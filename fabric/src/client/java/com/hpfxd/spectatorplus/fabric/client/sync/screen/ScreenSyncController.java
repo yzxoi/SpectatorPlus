@@ -282,24 +282,41 @@ public class ScreenSyncController {
 
     public static <S extends Screen & MenuAccess<?>> void handleNewSyncedScreen(Minecraft mc, S screen) {
         isPendingOpen = false;
-        if(mc.player == null) return;
+        if (mc.player == null) return;
         mc.player.containerMenu = screen.getMenu();
+
+        // Hand the synced screen over BEFORE setScreen. setScreen() synchronously removes
+        // the previous screen, and the previous screen's remove handler would otherwise
+        // wipe the sync state (syncedInventory / syncData.screen) that the new screen
+        // still needs, leaving syncedScreen set but syncData.screen == null. That
+        // inconsistent state crashes the next containerTick/render (NPE in the mixins).
+        syncedScreen = screen;
         mc.setScreen(screen);
 
         // sanity check to avoid registering events on the wrong screen
         if (mc.screen != screen) {
-            syncedInventory = null;
-            syncData.screen = null;
-            return;
-        }
-
-        syncedScreen = screen;
-
-        ScreenEvents.remove(screen).register(s -> {
             syncedScreen = null;
             syncedInventory = null;
             syncedWindowId = Integer.MIN_VALUE;
-            syncData.screen = null;
+            if (syncData != null) {
+                syncData.screen = null;
+            }
+            return;
+        }
+
+        ScreenEvents.remove(screen).register(s -> {
+            // Only clear the sync state when the screen being removed is the CURRENT
+            // synced screen. During a screen-to-screen transition (e.g. synced inventory
+            // -> synced crafting table) the previous screen is removed while the new one
+            // has already taken over syncedScreen, so its handler must not wipe the data.
+            if (syncedScreen == s) {
+                syncedScreen = null;
+                syncedInventory = null;
+                syncedWindowId = Integer.MIN_VALUE;
+                if (syncData != null) {
+                    syncData.screen = null;
+                }
+            }
         });
     }
 
